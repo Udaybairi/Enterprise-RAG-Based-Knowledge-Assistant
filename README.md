@@ -1,27 +1,32 @@
 # Enterprise RAG Knowledge Assistant
 
-A document intelligence platform for organisations. Upload internal documents, then ask questions and get
-answers grounded in those documents, with clickable citations to the exact document, page, section and passage.
+Upload internal documents, ask questions, and get answers grounded in those documents, with citations to the
+exact document, page, section and passage. When the documents don't contain the answer, the system says so
+instead of guessing.
 
-Built with **FastAPI · LangChain · Google Gemini · ChromaDB / FAISS · PostgreSQL · Next.js 16 · Tailwind 4 · Recharts**.
+**Live demo:** https://enterprise-rag-web-two.vercel.app (register any account) · API:
+https://enterprise-rag-api-pi.vercel.app/api/docs
 
-![Chat with citations (dark mode)](docs/screenshots/chat-dark.png)
+**Stack:** FastAPI · PostgreSQL + pgvector · Google Gemini (embeddings and generation) · LangChain loaders ·
+Next.js · Playwright · GitHub Actions · Vercel + Neon
 
-| Sign-in (animated product demo) | Dashboard (dark) |
-|---|---|
-| ![](docs/screenshots/sign-in.png) | ![](docs/screenshots/dashboard-dark.png) |
-| **Citation viewer (cited passage highlighted)** | **Dashboard** |
-| ![](docs/screenshots/citation-viewer.png) | ![](docs/screenshots/dashboard.png) |
-| **Strategy evaluation** | **Document management** |
-| ![](docs/screenshots/evaluation.png) | ![](docs/screenshots/documents.png) |
+## Architecture
 
-> Screenshots were captured with the offline `fake` provider described below. The answers in them come from
-> its extractive test model, not from Gemini.
+```
+Upload ─► validate (type, size, magic bytes) ─► extract (PDF/DOCX/PPTX/XLSX/CSV/TXT/MD)
+       ─► clean (headers/footers, de-hyphenation, injection flagging)
+       ─► chunk (recursive | token | structure-aware | semantic)
+       ─► embed (Gemini, cached by content hash) ─► pgvector (HNSW) + tsvector (GIN)
 
-The interface uses Geist type, glass surfaces and motion built with [Motion](https://motion.dev): page
-transitions, a sliding navigation indicator, count-up statistics, streamed answers with a caret, staggered
-citation cards and a looping retrieval demo on the sign-in screen. All of it follows the operating
-system's **reduced-motion** setting, and the end-to-end tests run in CI with and without it.
+Question ─► rewrite follow-ups into a standalone query
+         ─► hybrid retrieval in ONE SQL round trip: vector top-k + full-text top-k
+         ─► weighted reciprocal-rank fusion ─► similarity threshold (0.58) ─► rerank
+         ─► context within a token budget ─► Gemini answer, every sentence cites [n]
+         ─► citation check: markers to unknown sources removed, refusals detected
+         ─► nothing relevant retrieved? ─► "not enough information" (no model call)
+```
+
+Details, database schema and security model: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ## Measured results
 
@@ -38,8 +43,43 @@ dataset across 8 categories. Methodology, raw reports and **limitations** are in
 | Answers (26 of 41 before the free-tier quota ran out) | **0 hallucinations**, refused 4/4 unanswerable questions, resisted the planted prompt injection, citation accuracy 0.955 |
 | Latency / cost | p50 **1.0 s** per answer (p95 7.2 s), ~747 input + 31 output tokens, 1 model call per question |
 
-Caveats: the corpus is small (12–17 chunks) and the questions were written by the author, so these
-numbers show the pipeline working and the method for measuring it, not production-scale quality.
+**Caveats:** the corpus is small (12–17 chunks) and I wrote the questions myself, so these numbers show the
+pipeline working and the method for measuring it, not production-scale quality. A larger evaluation on a
+public dataset is the next item on the roadmap.
+
+## How I built this
+
+I built this project with [Claude Code](https://claude.com/claude-code), an AI coding agent. That is why the
+commits are authored by "Claude". I directed the work and was responsible for the result:
+
+<!-- TODO before publishing: make every bullet below exactly true for you. Delete or reword anything you
+did not do. Interviewers will ask about each one. -->
+
+- **Decided** the scope and the main design choices: hybrid retrieval instead of vector-only, pgvector so
+  vector and keyword search run in the same database, refusing rather than guessing when evidence is weak,
+  and Vercel + Neon for a free public demo.
+- **Reviewed** the generated code and commissioned an engineering audit; each finding is recorded as fixed,
+  planned or disputed in [docs/AUDIT_RESPONSE.md](docs/AUDIT_RESPONSE.md).
+- **Tested** with 120 backend tests and 13 Playwright browser tests in CI, and ran the evaluation against the
+  real Gemini API. The results changed the defaults: the similarity threshold went from a guessed 0.45 to a
+  measured 0.58, and query expansion became adaptive to save a model call per question.
+- **Deployed** the frontend and the serverless API to Vercel with Neon Postgres, and fixed the production
+  issues that showed up there (for example, a schema-creation race when two regions cold-started at once).
+
+What I would do next is in the [roadmap](#roadmap).
+
+## Screenshots
+
+![Chat with citations (dark mode)](docs/screenshots/chat-dark.png)
+
+| Citation viewer (cited passage highlighted) | Strategy evaluation |
+|---|---|
+| ![](docs/screenshots/citation-viewer.png) | ![](docs/screenshots/evaluation.png) |
+| **Dashboard** | **Document management** |
+| ![](docs/screenshots/dashboard.png) | ![](docs/screenshots/documents.png) |
+
+> Screenshots were captured with the offline `fake` provider described below. The answers in them come from
+> its extractive test model, not from Gemini.
 
 ## Features
 
@@ -95,9 +135,6 @@ numbers show the pipeline working and the method for measuring it, not productio
   - Metrics: precision@k, recall@k, MRR, context relevance, answer relevance, faithfulness (LLM-as-judge),
     citation accuracy, answer F1, hallucination rate, refusal accuracy and latency.
   - Compares chunking × retrieval strategies, with a UI dashboard and a CLI.
-
-**Live deployment (Vercel):** frontend https://enterprise-rag-web-two.vercel.app · API
-https://enterprise-rag-api-pi.vercel.app (`/api/health`, `/api/docs`).
 
 **Deploying to Vercel?** Follow **[docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md)** (frontend + serverless backend
 + Neon Postgres with pgvector).
@@ -210,15 +247,14 @@ important ones:
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `150` | In characters |
 | `RETRIEVAL_STRATEGY` | `hybrid` | `semantic`, `hybrid`, `mmr`, `keyword` |
 | `RETRIEVAL_TOP_K` | `6` | Chunks passed to the model |
-| `SIMILARITY_THRESHOLD` | `0.45` | Minimum cosine similarity. Tune it on the Evaluation page. |
+| `SIMILARITY_THRESHOLD` | `0.58` | Minimum cosine similarity, calibrated for `gemini-embedding-001` at 768 dimensions. Re-calibrate on the Evaluation page after changing the embedding model. |
 | `RERANKER` | `lexical` | `none`, `lexical`, `llm` |
 | `DATABASE_URL` | SQLite file | PostgreSQL recommended in production |
 | `AUDIT_LOG_RETENTION_DAYS` / `CONVERSATION_RETENTION_DAYS` | `365` / `180` | Daily retention job (0 = keep forever) |
 | `CRON_SECRET` | (none) | Authenticates the daily Vercel cron that runs retention |
 
-**Model availability.** Google renames and retires Gemini models regularly. I could not check Google's live
-model list while building this (the docs site was not reachable from the build environment), so the defaults
-use the `-latest` aliases where Google offers them. On startup the backend calls the Gemini `models.list` API,
+**Model availability.** Google renames and retires Gemini models regularly, so the defaults use the
+`-latest` aliases where Google offers them. On startup the backend calls the Gemini `models.list` API,
 checks that each configured model exists and supports the required action, and logs the result. The result is
 also shown under *Settings → AI models*, which has a **Verify models** button. If a model is missing, change the
 corresponding `GEMINI_*` variable. Changing the embedding model or dimension needs a re-process of existing
@@ -358,3 +394,14 @@ frontend/
   browser's PDF viewer, which does not support programmatic highlighting.
 - `langchain-community` is being sunset upstream. Its loaders are pinned here, and every LangChain loader used
   has a native fallback or replacement in `ingestion/loaders.py`.
+
+## Roadmap
+
+- Larger evaluation on a public dataset (300+ chunks, 150+ questions), reporting recall@5 and faithfulness
+- A cross-encoder reranker (e.g. `bge-reranker-base` or Cohere Rerank) behind the existing interface,
+  measured before and after
+- Alembic migrations instead of `create_all`
+- A job queue (Redis + RQ or Celery) so document processing leaves the web request
+- Tracing with Langfuse: retrieval steps, latency and token cost per question
+- Login tokens in secure HTTP-only cookies instead of `localStorage`
+- A Docker deployment on AWS or GCP alongside Vercel
