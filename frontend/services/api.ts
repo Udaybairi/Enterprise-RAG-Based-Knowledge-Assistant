@@ -9,6 +9,7 @@ import type {
   DocumentItem,
   ChunkPreview,
   EvaluationRun,
+  HealthDetails,
   RetrievalOptions,
   StreamEvent,
   User,
@@ -196,7 +197,8 @@ export const api = {
       "/api/admin/retention"),
   runRetention: () => request<Record<string, number>>("/api/admin/retention/run", { method: "POST" }),
   checkModels: () => request<Record<string, unknown>>("/api/settings/check-models", { method: "POST" }),
-  health: () => request<Record<string, unknown>>("/api/health"),
+  health: () => request<{ status: string }>("/api/health"),
+  healthDetails: () => request<HealthDetails>("/api/health/details"),
 
   // evaluation
   evaluationRuns: () => request<EvaluationRun[]>("/api/evaluation/runs"),

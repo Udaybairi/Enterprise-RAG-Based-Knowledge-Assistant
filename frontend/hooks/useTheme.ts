@@ -4,13 +4,15 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark" | "system";
 const KEY = "rag.theme";
+/** The product is designed dark-first; light and system remain available in Settings. */
+export const DEFAULT_THEME: Theme = "dark";
 const listeners = new Set<() => void>();
 
 function read(): Theme {
   try {
-    return (localStorage.getItem(KEY) as Theme) || "system";
+    return (localStorage.getItem(KEY) as Theme) || DEFAULT_THEME;
   } catch {
-    return "system";
+    return DEFAULT_THEME;
   }
 }
 
@@ -26,7 +28,7 @@ function subscribe(cb: () => void) {
 
 /** Theme preference shared by every component (single source of truth in localStorage). */
 export function useTheme() {
-  const theme = useSyncExternalStore(subscribe, read, () => "system" as Theme);
+  const theme = useSyncExternalStore(subscribe, read, () => DEFAULT_THEME);
 
   useEffect(() => {
     apply(read());

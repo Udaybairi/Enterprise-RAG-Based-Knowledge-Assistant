@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -45,6 +47,7 @@ def stats(user: User = Depends(get_current_user), db: Session = Depends(get_db))
     for v, n in fb:
         feedback["positive" if v == 1 else "negative" if v == -1 else "none"] += int(n)
     return {
+        "usage": _usage(db, user),
         "total_documents": total_docs,
         "processed_documents": by_status["completed"],
         "failed_documents": by_status["failed"],
@@ -60,6 +63,46 @@ def stats(user: User = Depends(get_current_user), db: Session = Depends(get_db))
         "activity": processing_activity(db, col_ids),
         "recent_documents": [DocumentOut.model_validate(d) for d in recent],
     }
+
+
+def _usage(db: Session, user: User, days: int = 14) -> dict:
+    """The signed-in user's question volume and answer quality, from stored chat messages only."""
+    queries = db.scalar(select(func.count(Message.id)).join(Conversation)
+                        .where(Conversation.user_id == user.id, Message.role == "user")) or 0
+    start = (datetime.now(timezone.utc) - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    buckets = {(start + timedelta(days=i)).date().isoformat(): {"date": (start + timedelta(days=i)).date().isoformat(),
+                                                               "queries": 0, "grounded": 0} for i in range(days)}
+    answers = grounded = 0
+    latencies: list[float] = []
+    rows = db.execute(select(Message.role, Message.meta, Message.created_at).join(Conversation)
+                      .where(Conversation.user_id == user.id)).all()
+    for role, meta, created in rows:
+        if created is not None and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        key = created.date().isoformat() if created is not None and created >= start else None
+        if role == "user":
+            if key in buckets:
+                buckets[key]["queries"] += 1
+            continue
+        meta = meta or {}
+        if "grounded" not in meta:  # interrupted or legacy answer without a final event
+            continue
+        answers += 1
+        if meta.get("grounded"):
+            grounded += 1
+            if key in buckets:
+                buckets[key]["grounded"] += 1
+        if isinstance(meta.get("latency_ms"), (int, float)):
+            latencies.append(float(meta["latency_ms"]))
+    latencies.sort()
+
+    def pct(p: float) -> float | None:
+        if not latencies:
+            return None
+        return round(latencies[min(len(latencies) - 1, int(round(p / 100 * (len(latencies) - 1))))], 1)
+
+    return {"queries": int(queries), "answers": answers, "grounded_answers": grounded,
+            "latency_p50_ms": pct(50), "latency_p95_ms": pct(95), "daily": list(buckets.values())}
 
 
 @router.get("/audit-logs")
