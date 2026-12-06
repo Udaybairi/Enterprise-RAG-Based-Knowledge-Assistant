@@ -308,3 +308,35 @@ def test_rate_limiter_unit():
     assert all(lim.hit("k", 3, 60)[0] for _ in range(3))
     ok, retry = lim.hit("k", 3, 60)
     assert not ok and retry > 0
+
+
+def test_collections_are_paginated(client, admin):
+    from conftest import _register
+
+    carol, _ = _register(client, "carol@acme.example", name="Carol")
+    dave, _ = _register(client, "dave@acme.example", name="Dave")
+    hidden = client.post("/api/collections", headers=dave, json={"name": "Dave private"}).json()
+    for n in range(3):
+        assert client.post("/api/collections", headers=carol, json={"name": f"Carol {n}"}).status_code == 201
+
+    full = client.get("/api/collections", headers=carol, params={"limit": 500})
+    assert full.status_code == 200
+    total = int(full.headers["X-Total-Count"])
+    assert total == len(full.json()) >= 3
+    assert hidden["id"] not in {c["id"] for c in full.json()}  # other users' private collections are not counted
+
+    seen = []
+    for offset in range(0, total, 2):
+        page = client.get("/api/collections", headers=carol, params={"offset": offset, "limit": 2})
+        assert page.status_code == 200
+        assert int(page.headers["X-Total-Count"]) == total
+        assert len(page.json()) == min(2, total - offset)
+        seen += [c["id"] for c in page.json()]
+    assert seen == [c["id"] for c in full.json()]  # pages are stable, in order, without gaps or repeats
+
+    assert client.get("/api/collections", headers=carol, params={"offset": total}).json() == []
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 501}, {"offset": -1}, {"limit": "abc"}])
+def test_collections_rejects_bad_paging(client, alice, params):
+    assert client.get("/api/collections", headers=alice[0], params=params).status_code == 422

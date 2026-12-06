@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.deps import TOTAL_COUNT_HEADER
 from app.api.routes import admin, auth, chat, collections, dashboard, documents, evaluation, health, search
 from app.config import INSECURE_DEFAULT_JWT_SECRET, get_settings
 from app.core.exceptions import AppError
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
         CORSMiddleware, allow_origins=s.cors_origins, allow_origin_regex=s.cors_origin_regex,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Authorization", "Content-Type"],
+        expose_headers=[TOTAL_COUNT_HEADER],
     )
 
     @app.middleware("http")

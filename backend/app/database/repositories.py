@@ -76,14 +76,24 @@ class CollectionRepository:
             return True
         return or_(Collection.owner_id == user.id, Collection.visibility == Visibility.organization.value)
 
-    def list_readable(self, user: User) -> Sequence[Collection]:
-        stmt = select(Collection).order_by(Collection.created_at.desc())
+    def _readable_stmt(self, user: User, *columns):
+        stmt = select(*columns) if columns else select(Collection)
         if not user.is_admin:
             stmt = stmt.where(self._readable_clause(user))
+        return stmt
+
+    def list_readable(self, user: User, *, offset: int = 0, limit: int | None = None) -> Sequence[Collection]:
+        # Collection.id breaks ties so that pages stay stable when creation times are equal.
+        stmt = self._readable_stmt(user).order_by(Collection.created_at.desc(), Collection.id).offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         return self.db.scalars(stmt).all()
 
+    def count_readable(self, user: User) -> int:
+        return self.db.scalar(self._readable_stmt(user, func.count(Collection.id))) or 0
+
     def readable_ids(self, user: User) -> list[str]:
-        return [c.id for c in self.list_readable(user)]
+        return list(self.db.scalars(self._readable_stmt(user, Collection.id)).all())
 
     def get(self, collection_id: str) -> Collection | None:
         return self.db.get(Collection, collection_id)

@@ -55,7 +55,7 @@ async function parseError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message);
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.headers as Record<string, string>) };
   if (init.body && !(init.body instanceof FormData)) headers["Content-Type"] = "application/json";
   let res: Response;
@@ -65,8 +65,29 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(0, "Cannot reach the server. Check that the backend is running.");
   }
   if (!res.ok) throw await parseError(res);
+  return res;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await send(path, init);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+const PAGE_SIZE = 500; // the API's maximum page size for list endpoints
+
+/** Fetch every page of a list endpoint that reports its total in X-Total-Count. */
+async function requestAll<T>(path: string): Promise<T[]> {
+  const items: T[] = [];
+  for (;;) {
+    const sep = path.includes("?") ? "&" : "?";
+    const res = await send(`${path}${sep}offset=${items.length}&limit=${PAGE_SIZE}`);
+    const page = (await res.json()) as T[];
+    items.push(...page);
+    const total = Number(res.headers.get("X-Total-Count"));
+    // Stop on a short page as well, so a missing header can never cause an endless loop.
+    if (page.length < PAGE_SIZE || !Number.isFinite(total) || items.length >= total) return items;
+  }
 }
 
 const qs = (params: Record<string, string | number | undefined | null | string[]>) => {
@@ -100,7 +121,7 @@ export const api = {
     request<User>(`/api/users/${id}/active`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
 
   // collections
-  collections: () => request<Collection[]>("/api/collections"),
+  collections: () => requestAll<Collection>("/api/collections"),
   createCollection: (body: { name: string; description: string; visibility: string }) =>
     request<Collection>("/api/collections", { method: "POST", body: JSON.stringify(body) }),
   updateCollection: (id: string, body: Partial<{ name: string; description: string; visibility: string }>) =>

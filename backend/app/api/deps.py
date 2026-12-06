@@ -14,6 +14,9 @@ from app.database.session import get_db
 
 bearer = HTTPBearer(auto_error=False)
 
+# Response header carrying the total size of a paginated list (exposed to the browser via CORS).
+TOTAL_COUNT_HEADER = "X-Total-Count"
+
 
 def get_current_user(
     request: Request,

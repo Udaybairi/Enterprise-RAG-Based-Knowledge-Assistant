@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import audit, get_current_user, readable_collection, writable_collection
+from app.api.deps import TOTAL_COUNT_HEADER, audit, get_current_user, readable_collection, writable_collection
 from app.database.models import Collection, User
 from app.database.repositories import CollectionRepository
 from app.database.session import get_db
@@ -11,6 +11,8 @@ from app.schemas.collection import CollectionCreate, CollectionOut, CollectionUp
 from app.services.document_service import delete_collection_data, is_stale
 
 router = APIRouter(prefix="/api/collections", tags=["collections"])
+
+MAX_PAGE_SIZE = 500
 
 
 def _out(c: Collection, user: User, stats: dict) -> CollectionOut:
@@ -38,10 +40,18 @@ def create_collection(body: CollectionCreate, request: Request, user: User = Dep
 
 
 @router.get("", response_model=list[CollectionOut])
-def list_collections(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_collections(
+    response: Response,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=MAX_PAGE_SIZE),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """One page of the collections the user can read, newest first; the total is in X-Total-Count."""
     repo = CollectionRepository(db)
-    cols = repo.list_readable(user)
+    cols = repo.list_readable(user, offset=offset, limit=limit)
     stats = repo.stats([c.id for c in cols])
+    response.headers[TOTAL_COUNT_HEADER] = str(repo.count_readable(user))
     return [_out(c, user, stats) for c in cols]
 
 
