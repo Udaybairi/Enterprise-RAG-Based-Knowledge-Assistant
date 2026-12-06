@@ -60,7 +60,7 @@ did not do. Interviewers will ask about each one. -->
   and Vercel + Neon for a free public demo.
 - **Reviewed** the generated code and commissioned an engineering audit; each finding is recorded as fixed,
   planned or disputed in [docs/AUDIT_RESPONSE.md](docs/AUDIT_RESPONSE.md).
-- **Tested** with 120 backend tests and 13 Playwright browser tests in CI, and ran the evaluation against the
+- **Tested** with 127 backend tests and 13 Playwright browser tests in CI, and ran the evaluation against the
   real Gemini API. The results changed the defaults: the similarity threshold went from a guessed 0.45 to a
   measured 0.58, and query expansion became adaptive to save a model call per question.
 - **Deployed** the frontend and the serverless API to Vercel with Neon Postgres, and fixed the production
@@ -250,6 +250,7 @@ important ones:
 | `SIMILARITY_THRESHOLD` | `0.58` | Minimum cosine similarity, calibrated for `gemini-embedding-001` at 768 dimensions. Re-calibrate on the Evaluation page after changing the embedding model. |
 | `RERANKER` | `lexical` | `none`, `lexical`, `llm` |
 | `DATABASE_URL` | SQLite file | PostgreSQL recommended in production |
+| `AUTO_MIGRATE` | `true` | Apply database migrations on startup; `false` = run `python -m app.manage migrate` yourself |
 | `AUDIT_LOG_RETENTION_DAYS` / `CONVERSATION_RETENTION_DAYS` | `365` / `180` | Daily retention job (0 = keep forever) |
 | `CRON_SECRET` | (none) | Authenticates the daily Vercel cron that runs retention |
 
@@ -324,8 +325,8 @@ cd backend && VERCEL=1 FILE_STORAGE=database TEST_VECTOR_STORE=pgvector TEST_DAT
 cd frontend && npm run lint && npm run typecheck && npm run build
 ```
 
-The 120 backend tests run offline with the deterministic provider (114 without PostgreSQL; 6 more
-exercise pgvector + full-text search and need a pgvector database). 13 Playwright browser tests run
+The 127 backend tests run offline with the deterministic provider (120 on SQLite alone; one more needs
+PostgreSQL, and 6 exercise pgvector + full-text search and need a pgvector database). 13 Playwright browser tests run
 against the real stack (`cd frontend && npm run build && npm run test:e2e`). The backend tests cover:
 
 - loaders for every format, preprocessing, and all four chunkers
@@ -334,6 +335,8 @@ against the real stack (`cd frontend && npm run build && npm run test:e2e`). The
 - the full HTTP API: auth, RBAC, **cross-user isolation**, ingestion, search with every strategy, streaming chat,
   follow-ups, regeneration, refusals, re-processing without stale vectors, deletion cleanup, audit logs
 - the evaluation harness
+- database migrations: a fresh database matches the models exactly, a database created before migrations is
+  adopted without data loss, downgrade/upgrade round-trips, and concurrent cold starts migrate only once
 
 CI (`.github/workflows/ci.yml`) runs the suite on SQLite + Chroma, SQLite + FAISS, PostgreSQL, and the Vercel
 configuration (slim install + pgvector + files in Postgres), and builds the frontend.
@@ -354,8 +357,16 @@ configuration (slim install + pgvector + files in Postgres), and builds the fron
   - move ingestion to a task queue (Celery/RQ/Cloud Tasks calling `process_document`)
   - back rate limiting with Redis
   - run Chroma in client/server mode, or implement the `VectorStore` interface for a managed vector database
-- Schema changes: tables are created automatically. Add Alembic migrations before changing models in
-  production.
+- **Database migrations** use Alembic (`backend/app/database/migrations/`). By default the API applies
+  pending migrations on startup under a PostgreSQL advisory lock, so several instances starting at once
+  (serverless cold starts) don't race. To run them as a release step instead, set `AUTO_MIGRATE=false` and
+  run `python -m app.manage migrate`; the API then refuses to start on an outdated schema.
+  `python -m app.manage db-status` shows the current revision. A database created before migrations existed
+  is adopted on the first upgrade without data loss. The pgvector table is managed by the vector store, not by
+  migrations, because its dimension follows `EMBEDDING_DIMENSION`.
+- **Changing a model:** edit `app/database/models.py`, then from `backend/` run
+  `alembic revision --autogenerate -m "describe the change"`, review the generated file, and commit it. The
+  test suite fails if the models and the migrations disagree.
 
 ## Project structure
 
@@ -400,7 +411,6 @@ frontend/
 - Larger evaluation on a public dataset (300+ chunks, 150+ questions), reporting recall@5 and faithfulness
 - A cross-encoder reranker (e.g. `bge-reranker-base` or Cohere Rerank) behind the existing interface,
   measured before and after
-- Alembic migrations instead of `create_all`
 - A job queue (Redis + RQ or Celery) so document processing leaves the web request
 - Tracing with Langfuse: retrieval steps, latency and token cost per question
 - Login tokens in secure HTTP-only cookies instead of `localStorage`
