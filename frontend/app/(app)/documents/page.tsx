@@ -1,25 +1,28 @@
 "use client";
 
-import { Eye, FileText, Info, RefreshCw, Search, Trash2 } from "lucide-react";
+import clsx from "clsx";
+import { Eye, FileText, Info, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { DocumentViewer, type ViewerTarget } from "@/components/DocumentViewer";
 import { UploadDropzone } from "@/components/UploadDropzone";
 import {
-  ConfirmDialog, EmptyState, ErrorBanner, FileTypeIcon, Modal, PageHeader, Spinner, StatusBadge, Toast,
+  ConfirmDialog, Drawer, EmptyState, ErrorBanner, FileTypeIcon, Modal, PageHeader, Skeleton, Spinner, StatusBadge, Tabs, Toast,
 } from "@/components/ui";
 import { useAsync } from "@/hooks/useAsync";
-import { api, formatBytes, formatDate } from "@/services/api";
-import type { DocumentDetail, DocumentItem } from "@/types";
+import { api, formatBytes, formatDate, timeAgo } from "@/services/api";
+import type { ChunkPreview, DocumentDetail, DocumentItem } from "@/types";
 
 const PAGE_SIZE = 25;
+type StatusTab = "" | "completed" | "processing" | "pending" | "failed";
 
 export default function DocumentsPage() {
   const collections = useAsync(() => api.collections());
+  const stats = useAsync(() => api.stats());
   const [collectionId, setCollectionId] = useState("");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<StatusTab>("");
   const [fileType, setFileType] = useState("");
   const [offset, setOffset] = useState(0);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" | "success" } | null>(null);
@@ -42,11 +45,14 @@ export default function DocumentsPage() {
 
   const inFlight = docs.data?.items.some((d) => d.status === "pending" || d.status === "processing");
   const reloadDocs = docs.reload;
+  const reloadStats = stats.reload;
   useEffect(() => {
     if (!inFlight) return;
-    const t = setInterval(() => reloadDocs(true), 2500);
+    const t = setInterval(() => { reloadDocs(true); reloadStats(true); }, 2500);
     return () => clearInterval(t);
-  }, [inFlight, reloadDocs]);
+  }, [inFlight, reloadDocs, reloadStats]);
+
+  const refresh = () => { void docs.reload(true); void stats.reload(true); };
 
   const colName = useCallback(
     (id: string) => collections.data?.find((c) => c.id === id)?.name ?? "—", [collections.data]);
@@ -66,7 +72,7 @@ export default function DocumentsPage() {
       await api.deleteDocument(toDelete.id);
       setToast({ msg: `Deleted ${toDelete.filename} and its vectors`, tone: "success" });
       setToDelete(null);
-      void docs.reload(true);
+      refresh();
     } catch (e) {
       setToast({ msg: (e as Error).message, tone: "error" });
     } finally {
@@ -74,20 +80,34 @@ export default function DocumentsPage() {
     }
   };
 
+  // Status counts come from the dashboard aggregate, which covers every readable collection; they are
+  // only shown while no other filter is active, so they always match the table.
+  const sb = stats.data?.status_breakdown;
+  const unfiltered = !collectionId && !query && !fileType;
+  const count = (n: number | undefined) => (unfiltered && sb ? n ?? 0 : undefined);
+  const filtersActive = !!(collectionId || query || fileType);
+
   return (
-    <div className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
       <PageHeader eyebrow="Library" title="Documents" description="Upload, inspect, re-process and remove documents in your knowledge base." />
-      {collections.data && (
+      {collections.data ? (
         <UploadDropzone collections={collections.data} onUploaded={(msg, err) => {
           setToast({ msg, tone: err ? "error" : "success" });
-          void docs.reload(true);
+          refresh();
         }} />
-      )}
+      ) : <Skeleton className="h-44 rounded-xl" />}
 
       <div className="card mt-6 overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 md:flex-row md:items-center dark:border-slate-800">
+        <Tabs id="doc-status" className="px-3 pt-1" value={status} onChange={(v) => { setStatus(v); setOffset(0); }} tabs={[
+          { value: "", label: "All", count: unfiltered ? stats.data?.total_documents : docs.data?.total },
+          { value: "completed", label: "Ready", count: count(sb?.completed) },
+          { value: "processing", label: "Processing", count: count(sb?.processing) },
+          { value: "pending", label: "Queued", count: count(sb?.pending) },
+          { value: "failed", label: "Failed", count: count(sb?.failed) },
+        ]} />
+        <div className="flex flex-col gap-2 border-b border-line p-3 md:flex-row md:items-center">
           <div className="relative flex-1">
-            <Search className="absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
             <input className="input pl-9" placeholder="Search by file name…" value={search}
               onChange={(e) => setSearch(e.target.value)} aria-label="Search documents" />
           </div>
@@ -96,77 +116,81 @@ export default function DocumentsPage() {
             <option value="">All collections</option>
             {collections.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <select className="input md:w-36" value={status} aria-label="Status"
-            onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
-            <option value="">Any status</option>
-            <option value="completed">Ready</option>
-            <option value="processing">Processing</option>
-            <option value="pending">Queued</option>
-            <option value="failed">Failed</option>
-          </select>
-          <select className="input md:w-32" value={fileType} aria-label="File type"
+          <select className="input md:w-36" value={fileType} aria-label="File type"
             onChange={(e) => { setFileType(e.target.value); setOffset(0); }}>
             <option value="">Any type</option>
             {["pdf", "docx", "pptx", "xlsx", "csv", "txt", "md"].map((t) => <option key={t} value={t}>{t.toUpperCase()}</option>)}
           </select>
+          {filtersActive && (
+            <button className="btn-ghost text-xs" onClick={() => { setSearch(""); setCollectionId(""); setFileType(""); setOffset(0); }}>
+              <X className="h-3.5 w-3.5" />Clear
+            </button>
+          )}
         </div>
         {docs.error && <div className="p-4"><ErrorBanner message={docs.error} onRetry={() => docs.reload()} /></div>}
         {docs.loading && !docs.data ? (
-          <div className="flex justify-center py-16"><Spinner className="h-6 w-6" /></div>
+          <div className="space-y-px p-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12 rounded-md" />)}</div>
         ) : docs.data && docs.data.items.length === 0 ? (
-          <EmptyState icon={<FileText className="h-5 w-5" />} title="No documents found"
-            description="Upload documents above, or adjust the filters." />
+          <EmptyState icon={<FileText />} title="No documents found"
+            description={filtersActive || status ? "No documents match these filters." : "Upload documents above to build your knowledge base."} />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-slate-200/70 bg-slate-50/60 text-left text-[11px] tracking-[0.08em] text-slate-500 uppercase dark:border-white/[0.06] dark:bg-white/[0.02]">
+            <table className="w-full text-[13px]">
+              <thead className="border-b border-line text-left text-xs text-muted">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Document</th>
-                  <th className="hidden px-4 py-3 font-medium md:table-cell">Collection</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="hidden px-4 py-3 font-medium lg:table-cell">Chunks</th>
-                  <th className="hidden px-4 py-3 font-medium lg:table-cell">Uploaded</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                  <th className="px-4 py-2.5 font-medium">Document</th>
+                  <th className="hidden px-4 py-2.5 font-medium md:table-cell">Collection</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="hidden px-4 py-2.5 text-right font-medium lg:table-cell">Chunks</th>
+                  <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Uploaded</th>
+                  <th className="px-4 py-2.5 text-right font-medium"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-line">
                 {docs.data?.items.map((d, i) => (
-                  <motion.tr key={d.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.03]"
-                    initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.035 }}>
-                    <td className="px-4 py-3">
+                  <motion.tr key={d.id} className="group transition-colors hover:bg-surface-2/60"
+                    initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: Math.min(i, 12) * 0.025 }}>
+                    <td className="px-4 py-2.5">
                       <div className="flex items-center gap-3">
                         <FileTypeIcon type={d.file_type} />
                         <div className="min-w-0">
-                          <div className="max-w-xs truncate font-medium">{d.filename}</div>
-                          <div className="text-xs text-slate-500">
+                          <button className="block max-w-[14rem] truncate text-left font-medium text-fg hover:underline sm:max-w-xs" onClick={() => showDetails(d)}>{d.filename}</button>
+                          <div className="text-xs text-muted">
                             {formatBytes(d.size_bytes)}{d.page_count ? ` · ${d.page_count} pages` : ""}
                             {d.chunking_strategy ? ` · ${d.chunking_strategy}` : ""}
                           </div>
                           {d.status === "failed" && d.error_message && (
-                            <div className="mt-0.5 max-w-sm truncate text-xs text-red-600" title={d.error_message}>{d.error_message}</div>
+                            <div className="mt-0.5 max-w-sm truncate text-xs text-rose-500" title={d.error_message}>{d.error_message}</div>
                           )}
                         </div>
                       </div>
                     </td>
-                    <td className="hidden px-4 py-3 text-slate-600 md:table-cell dark:text-slate-400">{colName(d.collection_id)}</td>
-                    <td className="px-4 py-3"><StatusBadge status={d.status} /></td>
-                    <td className="hidden px-4 py-3 tabular-nums lg:table-cell">{d.chunk_count}</td>
-                    <td className="hidden px-4 py-3 text-slate-600 lg:table-cell dark:text-slate-400">{formatDate(d.created_at)}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1">
-                        <button className="btn-ghost p-1.5" title="Preview" aria-label={`Preview ${d.filename}`}
+                    <td className="hidden px-4 py-2.5 text-fg-2 md:table-cell">{colName(d.collection_id)}</td>
+                    <td className="px-4 py-2.5">
+                      <StatusBadge status={d.status} />
+                      {(d.status === "processing" || d.status === "pending") && (
+                        <div className="relative mt-1.5 h-0.5 w-20 overflow-hidden rounded-full bg-surface-3" aria-hidden>
+                          <span className="absolute inset-y-0 w-1/3 rounded-full bg-sky-500 animate-scan" />
+                        </div>
+                      )}
+                    </td>
+                    <td className="hidden px-4 py-2.5 text-right font-mono text-fg-2 tabular-nums lg:table-cell">{d.chunk_count}</td>
+                    <td className="hidden px-4 py-2.5 text-muted lg:table-cell" title={formatDate(d.created_at)}>{timeAgo(d.created_at)}</td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex justify-end gap-0.5">
+                        <button className="btn-icon" title="Preview" aria-label={`Preview ${d.filename}`}
                           disabled={d.status !== "completed"}
                           onClick={() => setViewer({ documentId: d.id, documentName: d.filename, fileType: d.file_type, page: d.page_count ? 1 : null })}>
                           <Eye className="h-4 w-4" />
                         </button>
-                        <button className="btn-ghost p-1.5" title="Metadata & logs" aria-label={`Details for ${d.filename}`} onClick={() => showDetails(d)}>
+                        <button className="btn-icon" title="Metadata, chunks & logs" aria-label={`Details for ${d.filename}`} onClick={() => showDetails(d)}>
                           <Info className="h-4 w-4" />
                         </button>
-                        <button className="btn-ghost p-1.5" title="Re-process" aria-label={`Re-process ${d.filename}`}
+                        <button className="btn-icon" title="Re-process" aria-label={`Re-process ${d.filename}`}
                           disabled={d.status === "processing"} onClick={() => setToReprocess(d)}>
                           <RefreshCw className="h-4 w-4" />
                         </button>
-                        <button className="btn-ghost p-1.5 text-red-600" title="Delete" aria-label={`Delete ${d.filename}`}
+                        <button className="btn-icon hover:!text-rose-500" title="Delete" aria-label={`Delete ${d.filename}`}
                           disabled={d.status === "processing"} onClick={() => setToDelete(d)}>
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -178,23 +202,28 @@ export default function DocumentsPage() {
             </table>
           </div>
         )}
-        {docs.data && docs.data.total > PAGE_SIZE && (
-          <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm dark:border-slate-800">
-            <span className="text-slate-500">{offset + 1}–{Math.min(offset + PAGE_SIZE, docs.data.total)} of {docs.data.total}</span>
-            <div className="flex gap-2">
-              <button className="btn-secondary" disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>Previous</button>
-              <button className="btn-secondary" disabled={offset + PAGE_SIZE >= docs.data.total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
-            </div>
+        {docs.data && docs.data.total > 0 && (
+          <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-xs">
+            <span className="text-muted">
+              {offset + 1}–{Math.min(offset + PAGE_SIZE, docs.data.total)} of <span className="font-mono text-fg">{docs.data.total}</span>
+            </span>
+            {docs.data.total > PAGE_SIZE && (
+              <div className="flex gap-2">
+                <button className="btn-secondary px-2.5 py-1 text-xs" disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>Previous</button>
+                <button className="btn-secondary px-2.5 py-1 text-xs" disabled={offset + PAGE_SIZE >= docs.data.total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       <DocumentViewer target={viewer} onClose={() => setViewer(null)} />
-      <DetailsModal doc={details} onClose={() => setDetails(null)} collectionName={details ? colName(details.collection_id) : ""} />
+      <DetailsDrawer doc={details} onClose={() => setDetails(null)} collectionName={details ? colName(details.collection_id) : ""}
+        onPreview={(d) => { setDetails(null); setViewer({ documentId: d.id, documentName: d.filename, fileType: d.file_type, page: d.page_count ? 1 : null }); }} />
       <ReprocessModal doc={toReprocess} onClose={() => setToReprocess(null)} onDone={(msg, err) => {
         setToast({ msg, tone: err ? "error" : "success" });
         setToReprocess(null);
-        void docs.reload(true);
+        refresh();
       }} />
       <ConfirmDialog open={!!toDelete} title="Delete document"
         message={`Delete "${toDelete?.filename}"? Its chunks and vectors will be removed from the index. This cannot be undone.`}
@@ -204,38 +233,87 @@ export default function DocumentsPage() {
   );
 }
 
-function DetailsModal({ doc, onClose, collectionName }: { doc: DocumentDetail | null; onClose: () => void; collectionName: string }) {
-  if (!doc) return null;
-  const rows: [string, string | number][] = [
+function DetailsDrawer({ doc, onClose, collectionName, onPreview }: {
+  doc: DocumentDetail | null; onClose: () => void; collectionName: string; onPreview: (d: DocumentDetail) => void;
+}) {
+  const [tab, setTab] = useState<"overview" | "chunks">("overview");
+  const [chunks, setChunks] = useState<{ docId: string; items: ChunkPreview[]; error?: string } | null>(null);
+  const docId = doc?.id;
+  useEffect(() => {
+    if (!docId || tab !== "chunks" || chunks?.docId === docId) return;
+    let cancelled = false;
+    api.preview(docId)
+      .then((r) => !cancelled && setChunks({ docId, items: r.chunks }))
+      .catch((e) => !cancelled && setChunks({ docId, items: [], error: e.message }));
+    return () => { cancelled = true; };
+  }, [docId, tab, chunks?.docId]);
+  const close = () => { setTab("overview"); onClose(); };
+
+  const rows: [string, string | number][] = doc ? [
     ["Collection", collectionName], ["Type", doc.mime_type], ["Size", formatBytes(doc.size_bytes)],
     ["Pages", doc.page_count || "n/a (not paginated)"], ["Chunks", doc.chunk_count],
     ["Chunking", doc.chunking_strategy ?? "—"], ["Embedding model", doc.embedding_model ?? "—"],
     ["Vector store", doc.vector_store ?? "—"], ["Uploaded", formatDate(doc.created_at)],
     ["Processed", formatDate(doc.processed_at)],
-  ];
-  Object.entries(doc.meta || {}).forEach(([k, v]) => rows.push([k.replace(/_/g, " "), String(v)]));
+  ] : [];
+  if (doc) Object.entries(doc.meta || {}).forEach(([k, v]) => rows.push([k.replace(/_/g, " "), String(v)]));
+  const loaded = chunks?.docId === docId ? chunks : null;
+
   return (
-    <Modal open onClose={onClose} title={doc.filename} size="lg">
-      <div className="mb-4 flex items-center gap-2"><StatusBadge status={doc.status} />
-        {doc.error_message && <span className="text-sm text-red-600">{doc.error_message}</span>}</div>
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex justify-between gap-4 border-b border-slate-100 py-1.5 dark:border-slate-800">
-            <dt className="text-slate-500 capitalize">{k}</dt><dd className="truncate text-right font-medium">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <h3 className="mt-6 mb-2 text-sm font-semibold">Processing log</h3>
-      <ol className="space-y-1.5 font-mono text-xs">
-        {doc.logs.map((l) => (
-          <li key={l.id} className={`flex gap-3 rounded px-2 py-1 ${l.level === "ERROR" ? "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300" : l.level === "WARNING" ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" : "bg-slate-50 dark:bg-slate-800/60"}`}>
-            <span className="w-20 shrink-0 font-semibold">{l.stage}</span>
-            <span className="flex-1">{l.message}</span>
-            {l.duration_ms != null && <span className="shrink-0 text-slate-500">{Math.round(l.duration_ms)} ms</span>}
-          </li>
-        ))}
-      </ol>
-    </Modal>
+    <Drawer open={!!doc} onClose={close} title={doc?.filename ?? ""}
+      description={doc && <span className="flex items-center gap-2"><StatusBadge status={doc.status} />{doc.chunk_count} chunks · {formatBytes(doc.size_bytes)}</span>}
+      footer={doc && <button className="btn-secondary" disabled={doc.status !== "completed"} onClick={() => onPreview(doc)}><Eye className="h-3.5 w-3.5" />Open preview</button>}>
+      {doc && (
+        <>
+          <Tabs id="doc-detail" className="-mx-5 -mt-5 mb-5 px-3" value={tab} onChange={setTab}
+            tabs={[{ value: "overview", label: "Overview" }, { value: "chunks", label: "Chunks", count: doc.chunk_count }]} />
+          {tab === "overview" ? (
+            <>
+              {doc.error_message && <ErrorBanner message={doc.error_message} />}
+              <dl className="divide-y divide-line rounded-[var(--radius-control)] border border-line text-[13px]">
+                {rows.map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-4 px-3 py-2">
+                    <dt className="text-muted capitalize">{k}</dt><dd className="truncate text-right font-medium text-fg">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <h3 className="section-title mt-6 mb-2">Processing log</h3>
+              <ol className="relative space-y-0 border-l border-line pl-4">
+                {doc.logs.map((l) => (
+                  <li key={l.id} className="relative pb-3 text-xs last:pb-0">
+                    <span className={clsx("absolute top-1 -left-[21px] h-2 w-2 rounded-full ring-4 ring-surface",
+                      l.level === "ERROR" ? "bg-rose-500" : l.level === "WARNING" ? "bg-amber-500" : "bg-emerald-500")} />
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="font-mono font-medium text-fg">{l.stage}</span>
+                      {l.duration_ms != null && <span className="font-mono text-faint">{Math.round(l.duration_ms)} ms</span>}
+                    </div>
+                    <p className={clsx("mt-0.5", l.level === "ERROR" ? "text-rose-500" : l.level === "WARNING" ? "text-amber-600 dark:text-amber-400" : "text-muted")}>{l.message}</p>
+                  </li>
+                ))}
+              </ol>
+            </>
+          ) : !loaded ? (
+            <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-md" />)}</div>
+          ) : loaded.error ? <ErrorBanner message={loaded.error} /> : loaded.items.length === 0 ? (
+            <p className="text-sm text-muted">No chunks indexed for this document.</p>
+          ) : (
+            <div className="space-y-2">
+              {loaded.items.map((c) => (
+                <div key={c.id} className="rounded-[var(--radius-control)] border border-line bg-surface-2/40 p-3">
+                  <div className="mb-1.5 flex flex-wrap gap-x-3 font-mono text-[11px] text-muted">
+                    <span className="text-fg-2">#{c.chunk_index + 1}</span>
+                    {c.page_number && <span>p. {c.page_number}</span>}
+                    {c.section && <span className="truncate">§ {c.section}</span>}
+                    <span>{c.token_count} tokens</span>
+                  </div>
+                  <p className="line-clamp-6 text-xs leading-relaxed whitespace-pre-wrap text-fg-2">{c.text}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Drawer>
   );
 }
 
@@ -258,11 +336,9 @@ function ReprocessModal({ doc, onClose, onDone }: { doc: DocumentItem | null; on
   };
   return (
     <Modal open={!!doc} onClose={onClose} title={`Re-process ${doc?.filename ?? ""}`}
+      description="Re-chunks and re-indexes the document. Unchanged chunks reuse cached embeddings; stale vectors are removed."
       footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button>
         <button className="btn-primary" onClick={submit} disabled={busy}>{busy && <Spinner />}Re-process</button></>}>
-      <p className="mb-4 text-sm text-slate-500">
-        Re-chunks and re-indexes the document. Unchanged chunks reuse cached embeddings; stale vectors are removed.
-      </p>
       <div className="space-y-4">
         <div>
           <label className="label" htmlFor="rp-s">Chunking strategy</label>

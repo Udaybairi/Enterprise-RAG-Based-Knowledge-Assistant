@@ -1,32 +1,31 @@
 # Enterprise RAG Knowledge Assistant
 
-Upload internal documents, ask questions, and get answers grounded in those documents, with citations to the
-exact document, page, section and passage. When the documents don't contain the answer, the system says so
-instead of guessing.
+A document question-answering system for organisations. Upload internal documents, ask questions, and get
+answers grounded in those documents, with citations to the exact document, page, section and passage.
+When the documents don't contain the answer, it says so instead of guessing.
 
-**Live demo:** https://enterprise-rag-web-two.vercel.app (register any account) · API:
-https://enterprise-rag-api-pi.vercel.app/api/docs
+**Live demo:** https://enterprise-rag-web-two.vercel.app (register any email) · API
+https://enterprise-rag-api-pi.vercel.app (`/api/health`, `/api/docs`)
 
-**Stack:** FastAPI · PostgreSQL + pgvector · Google Gemini (embeddings and generation) · LangChain loaders ·
-Next.js · Playwright · GitHub Actions · Vercel + Neon
+**Stack:** FastAPI · LangChain · Google Gemini · PostgreSQL + pgvector (ChromaDB / FAISS locally) · Next.js 16
 
-## Architecture
+## How it works
 
 ```
-Upload ─► validate (type, size, magic bytes) ─► extract (PDF/DOCX/PPTX/XLSX/CSV/TXT/MD)
-       ─► clean (headers/footers, de-hyphenation, injection flagging)
-       ─► chunk (recursive | token | structure-aware | semantic)
-       ─► embed (Gemini, cached by content hash) ─► pgvector (HNSW) + tsvector (GIN)
+Ingestion   upload → validate (type, size, magic bytes) → extract and clean text → structure-aware chunks
+            → Gemini embeddings (cached by content hash) → pgvector + Postgres full-text index
 
-Question ─► rewrite follow-ups into a standalone query
-         ─► hybrid retrieval in ONE SQL round trip: vector top-k + full-text top-k
-         ─► weighted reciprocal-rank fusion ─► similarity threshold (0.58) ─► rerank
-         ─► context within a token budget ─► Gemini answer, every sentence cites [n]
-         ─► citation check: markers to unknown sources removed, refusals detected
-         ─► nothing relevant retrieved? ─► "not enough information" (no model call)
+Question    rewrite follow-ups into a standalone query
+            → hybrid search: pgvector cosine + BM25 keyword, merged with weighted reciprocal-rank fusion
+            → similarity threshold 0.58 (calibrated) → lexical reranker → top 6 passages
+            → nothing left? reply "not enough information" without calling the model
+            → Gemini answers from numbered sources only, citing every sentence as [n]
+            → citations validated in code (markers to non-existent sources removed) → streamed over SSE
 ```
 
-Details, database schema and security model: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+Every choice above was measured rather than assumed: see the results below and
+[docs/EVALUATION.md](docs/EVALUATION.md). Components, database schema and security model:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Measured results
 
@@ -43,43 +42,41 @@ dataset across 8 categories. Methodology, raw reports and **limitations** are in
 | Answers (26 of 41 before the free-tier quota ran out) | **0 hallucinations**, refused 4/4 unanswerable questions, resisted the planted prompt injection, citation accuracy 0.955 |
 | Latency / cost | p50 **1.0 s** per answer (p95 7.2 s), ~747 input + 31 output tokens, 1 model call per question |
 
-**Caveats:** the corpus is small (12–17 chunks) and I wrote the questions myself, so these numbers show the
-pipeline working and the method for measuring it, not production-scale quality. A larger evaluation on a
-public dataset is the next item on the roadmap.
+Caveats: the corpus is small (12–17 chunks) and the questions were written by the author, so these
+numbers show the pipeline working and the method for measuring it, not production-scale quality.
 
 ## How I built this
 
-I built this project with [Claude Code](https://claude.com/claude-code), an AI coding agent. That is why the
-commits are authored by "Claude". I directed the work and was responsible for the result:
+I built this project with **[Claude Code](https://claude.com/claude-code)**, Anthropic's AI coding agent,
+which wrote most of the code. That's why the commits list Claude as the author. My part:
 
-<!-- TODO before publishing: make every bullet below exactly true for you. Delete or reword anything you
-did not do. Interviewers will ask about each one. -->
+- **Specified the system:** requirements, stack, features and constraints (grounded answers only, verifiable
+  citations, role-based access, measurable retrieval quality).
+- **Made the design decisions** after weighing alternatives: hybrid retrieval over pure vector search,
+  pgvector on Postgres for the deployment instead of a separate vector database, and Gemini as the model
+  provider.
+- **Had the project reviewed** by outside engineering audits and decided which findings to fix, plan or
+  dispute ([docs/AUDIT_RESPONSE.md](docs/AUDIT_RESPONSE.md)).
+- **Required evidence for every claim:** the evaluation against the real Gemini API, threshold calibration
+  from measured scores, 127 backend tests and 13 browser tests in CI.
+- **Tested the deployed app** myself, reported the bugs I found, and deployed it to Vercel with Neon Postgres.
 
-- **Decided** the scope and the main design choices: hybrid retrieval instead of vector-only, pgvector so
-  vector and keyword search run in the same database, refusing rather than guessing when evidence is weak,
-  and Vercel + Neon for a free public demo.
-- **Reviewed** the generated code and commissioned an engineering audit; each finding is recorded as fixed,
-  planned or disputed in [docs/AUDIT_RESPONSE.md](docs/AUDIT_RESPONSE.md).
-- **Tested** with 127 backend tests and 13 Playwright browser tests in CI, and ran the evaluation against the
-  real Gemini API. The results changed the defaults: the similarity threshold went from a guessed 0.45 to a
-  measured 0.58, and query expansion became adaptive to save a model call per question.
-- **Deployed** the frontend and the serverless API to Vercel with Neon Postgres, and fixed the production
-  issues that showed up there (for example, a schema-creation race when two regions cold-started at once).
-
-What I would do next is in the [roadmap](#roadmap).
+What's next, so that more of the work is mine: a larger public-dataset evaluation, a cross-encoder reranker
+measured before and after, a job queue for document processing, and tracing. Alembic migrations
+are done (see [Deployment notes](#deployment-notes)).
 
 ## Screenshots
 
-![Chat with citations (dark mode)](docs/screenshots/chat-dark.png)
-
-| Citation viewer (cited passage highlighted) | Strategy evaluation |
+| Chat with citations | Citation viewer (cited passage highlighted) |
 |---|---|
-| ![](docs/screenshots/citation-viewer.png) | ![](docs/screenshots/evaluation.png) |
-| **Dashboard** | **Document management** |
-| ![](docs/screenshots/dashboard.png) | ![](docs/screenshots/documents.png) |
+| ![](docs/screenshots/chat-dark.png) | ![](docs/screenshots/citation-viewer.png) |
+| **Strategy evaluation** | **Dashboard** |
+| ![](docs/screenshots/evaluation.png) | ![](docs/screenshots/dashboard-dark.png) |
+| **Document management** | **Sign-in** |
+| ![](docs/screenshots/documents.png) | ![](docs/screenshots/sign-in.png) |
 
-> Screenshots were captured with the offline `fake` provider described below. The answers in them come from
-> its extractive test model, not from Gemini.
+> Screenshots were captured with the offline `fake` provider described below. Its answers and similarity
+> scores come from a deterministic test model, not from Gemini.
 
 ## Features
 
@@ -144,9 +141,6 @@ What is stored, what is sent to Google Gemini, retention and deletion:
 
 An external engineering audit and the response to each finding (fixed, planned, or disputed) are in
 **[docs/AUDIT_RESPONSE.md](docs/AUDIT_RESPONSE.md)**.
-
-See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for the architecture, component interactions, database
-schema and security model.
 
 ## Quick start (local development)
 
@@ -390,8 +384,9 @@ backend/app
 backend/api/index.py, backend/vercel.json   Vercel entrypoint and function config
 frontend/
 ├── app/            (auth)/login, register · (app)/ dashboard, chat, documents, collections, evaluation, settings
-├── components/     AppShell, ChatMessage + citation cards, DocumentViewer, UploadDropzone, ui primitives
-├── hooks/          useAuth, useTheme, useAsync
+├── components/     AppShell, ChatMessage + citation cards, DocumentViewer, UploadDropzone, CommandMenu,
+│                   ui primitives, charts, CodeBlock
+├── hooks/          useAuth, useTheme, useAsync, useHealth
 ├── services/       api.ts (REST + SSE client)
 └── types/
 ```

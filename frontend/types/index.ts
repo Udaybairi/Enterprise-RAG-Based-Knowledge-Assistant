@@ -99,6 +99,8 @@ export interface ChatMessage {
   created_at: string;
   pending?: boolean;
   status?: string;
+  /** client-only: pipeline stages reached while streaming (query → retrieval → generation) */
+  stages?: string[];
   error?: string;
 }
 
@@ -158,6 +160,27 @@ export interface DashboardStats {
   feedback: { positive: number; negative: number; none: number };
   activity: { date: string; uploaded: number; completed: number; failed: number }[];
   recent_documents: DocumentItem[];
+  /** The signed-in user's questions and answers (computed from stored chat messages). */
+  usage?: {
+    queries: number;
+    answers: number;
+    grounded_answers: number;
+    latency_p50_ms: number | null;
+    latency_p95_ms: number | null;
+    daily: { date: string; queries: number; grounded: number }[];
+  };
+}
+
+export interface HealthDetails {
+  status: "ok" | "degraded";
+  version: string;
+  environment: string;
+  llm_provider: string;
+  vector_store: string;
+  file_storage: string;
+  serverless: boolean;
+  checks: Record<string, string>;
+  models: { ok: boolean | null; checked: boolean; message: string | null };
 }
 
 export interface EvalMetrics {

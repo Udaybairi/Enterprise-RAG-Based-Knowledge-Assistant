@@ -268,6 +268,10 @@ def test_dashboard_and_suggestions(client, alice, alice_kb):
     s = client.get("/api/dashboard/stats", headers=headers).json()
     assert s["processed_documents"] >= 3 and s["total_chunks"] > 0 and s["total_collections"] >= 2
     assert len(s["activity"]) == 14 and s["recent_documents"]
+    u = s["usage"]  # computed from the user's stored chat messages (earlier tests asked questions)
+    assert u["queries"] >= 1 and u["answers"] >= 1 and 0 <= u["grounded_answers"] <= u["answers"]
+    assert u["latency_p50_ms"] is not None and u["latency_p95_ms"] >= u["latency_p50_ms"]
+    assert len(u["daily"]) == 14 and sum(d["queries"] for d in u["daily"]) >= 1
     sug = client.get("/api/chat/suggestions", headers=headers).json()
     assert isinstance(sug, list) and sug
 
