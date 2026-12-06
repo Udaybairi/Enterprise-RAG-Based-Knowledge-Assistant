@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     )
 
     # ---- application -------------------------------------------------------
-    app_name: str = "Enterprise RAG Knowledge Assistant"
+    app_name: str = "Lexi Docs"
     environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
     log_json: bool = False

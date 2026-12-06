@@ -72,7 +72,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </div>
         <FadeIn className="relative flex items-center gap-2.5">
           <Logo />
-          <span className="text-[15px] font-semibold tracking-tight">Knowledge Assistant</span>
+          <span className="text-[15px] font-semibold tracking-tight">Lexi Docs</span>
         </FadeIn>
         <div className="relative flex flex-col gap-10">
           <FadeIn delay={0.08} className="max-w-xl">

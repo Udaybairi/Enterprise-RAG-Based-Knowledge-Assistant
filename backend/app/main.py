@@ -85,7 +85,7 @@ def create_app() -> FastAPI:
     s = get_settings()
     app = FastAPI(
         title=s.app_name, version="1.0.0", lifespan=lifespan,
-        description="Enterprise Retrieval-Augmented Generation knowledge assistant API",
+        description="Lexi Docs API: retrieval-augmented question answering over your documents, with citations",
         docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None,
     )
     app.add_middleware(

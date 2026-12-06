@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes the system architecture, how components interact, the database design and the
-security model of the Enterprise RAG Knowledge Assistant.
+security model of Lexi Docs.
 
 ## 1. System overview
 

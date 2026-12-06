@@ -1,4 +1,4 @@
-# Enterprise RAG Knowledge Assistant
+# Lexi Docs
 
 A document question-answering system for organisations. Upload internal documents, ask questions, and get
 answers grounded in those documents, with citations to the exact document, page, section and passage.

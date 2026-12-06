@@ -6,8 +6,8 @@ import { AuthProvider } from "@/hooks/useAuth";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Knowledge Assistant",
-  description: "Enterprise RAG knowledge assistant: ask questions about your organization's documents.",
+  title: "Lexi Docs",
+  description: "Lexi Docs: ask questions about your organization's documents and get cited answers.",
   icons: { icon: "/favicon.svg" },
 };
 

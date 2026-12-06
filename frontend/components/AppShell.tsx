@@ -83,7 +83,7 @@ function Sidebar({ id, onNavigate, onSearch }: { id: string; onNavigate?: () => 
       <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
         <Logo />
         <div className="min-w-0 leading-tight">
-          <div className="truncate text-[13px] font-semibold tracking-tight text-fg">Knowledge Assistant</div>
+          <div className="truncate text-[13px] font-semibold tracking-tight text-fg">Lexi Docs</div>
           <div className="text-[11px] text-muted">Enterprise RAG</div>
         </div>
       </div>
@@ -200,7 +200,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="glass flex items-center gap-2.5 border-b px-3 py-2.5 lg:hidden">
           <button className="btn-icon" onClick={() => setOpen(true)} aria-label="Open menu"><Menu className="h-5 w-5" /></button>
           <Logo size="sm" />
-          <span className="flex-1 text-[13px] font-semibold tracking-tight">Knowledge Assistant</span>
+          <span className="flex-1 text-[13px] font-semibold tracking-tight">Lexi Docs</span>
           <button className="btn-icon" onClick={() => setCmd(true)} aria-label="Search"><Search className="h-4 w-4" /></button>
         </header>
         <main className="relative min-h-0 flex-1 overflow-y-auto">
