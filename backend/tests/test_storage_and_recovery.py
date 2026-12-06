@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import sample_files as sf
-from app.config import get_settings
+from app.config import INSECURE_DEFAULT_JWT_SECRET, get_settings
 from app.database.models import Document, DocumentFile
 from app.database.session import session_scope
 
@@ -58,12 +60,36 @@ def test_serverless_settings(monkeypatch):
     assert s.effective_database_url == "postgresql+psycopg://u:p@host/db?sslmode=require"
 
 
-def test_production_requires_strong_secret(monkeypatch):
-    import pytest
+@pytest.mark.parametrize("secret", [
+    "",  # JWT_SECRET_KEY left empty, as in the root .env.example
+    "short",
+    INSECURE_DEFAULT_JWT_SECRET,
+    "change-me-to-a-long-random-secret-at-least-32-chars",  # old root .env.example placeholder
+    "change-me-to-a-long-random-secret",  # backend/.env.example placeholder
+    "CHANGE-ME-to-a-long-random-secret-upper-case",
+])
+def test_production_rejects_weak_or_placeholder_secret(monkeypatch, secret):
+    from app import main
+
+    monkeypatch.setattr(get_settings(), "environment", "production")
+    monkeypatch.setattr(get_settings(), "jwt_secret_key", secret)
+    with pytest.raises(RuntimeError, match="JWT_SECRET_KEY"):
+        main._check_secrets()
+
+
+def test_production_accepts_strong_random_secret(monkeypatch):
+    import secrets
 
     from app import main
 
     monkeypatch.setattr(get_settings(), "environment", "production")
-    monkeypatch.setattr(get_settings(), "jwt_secret_key", "short")
-    with pytest.raises(RuntimeError):
-        main._check_secrets()
+    monkeypatch.setattr(get_settings(), "jwt_secret_key", secrets.token_urlsafe(48))
+    main._check_secrets()  # no exception
+
+
+def test_development_allows_default_secret(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(get_settings(), "environment", "development")
+    monkeypatch.setattr(get_settings(), "jwt_secret_key", INSECURE_DEFAULT_JWT_SECRET)
+    main._check_secrets()  # no exception

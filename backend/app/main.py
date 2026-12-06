@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import admin, auth, chat, collections, dashboard, documents, evaluation, health, search
-from app.config import get_settings
+from app.config import INSECURE_DEFAULT_JWT_SECRET, get_settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger, request_id_var, setup_logging
 from app.core.security import hash_password
@@ -21,13 +21,21 @@ from app.database.repositories import CollectionRepository, UserRepository
 from app.database.session import get_engine, init_hooks, session_scope
 
 log = get_logger("app")
-_INSECURE_DEFAULT_SECRET = "dev-only-insecure-secret-change-me-please-0123456789"
+# Text shared by the placeholder secrets in the .env.example files: a copied placeholder is
+# long enough to pass the length check but is public, so anyone could forge tokens with it.
+_PLACEHOLDER_MARKER = "change-me"
 
 
 def _check_secrets() -> None:
     s = get_settings()
-    if s.environment == "production" and (s.jwt_secret_key == _INSECURE_DEFAULT_SECRET or len(s.jwt_secret_key) < 32):
-        raise RuntimeError("JWT_SECRET_KEY must be set to a strong secret (>= 32 chars) in production")
+    if s.environment != "production":
+        return
+    key = s.jwt_secret_key
+    if key == INSECURE_DEFAULT_JWT_SECRET or len(key) < 32 or _PLACEHOLDER_MARKER in key.lower():
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be set to a strong random secret (>= 32 chars, not a placeholder) in production. "
+            'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+        )
 
 
 def _bootstrap_admin() -> None:

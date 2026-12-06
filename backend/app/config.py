@@ -17,6 +17,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
+# Development-only signing key. Production startup refuses it (see app.main._check_secrets).
+INSECURE_DEFAULT_JWT_SECRET = "dev-only-insecure-secret-change-me-please-0123456789"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -47,7 +50,7 @@ class Settings(BaseSettings):
 
     # ---- security ----------------------------------------------------------
     # No usable default in production: startup refuses to run with the dev key.
-    jwt_secret_key: str = "dev-only-insecure-secret-change-me-please-0123456789"
+    jwt_secret_key: str = INSECURE_DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 8
     # Whether the first account to register becomes administrator. Unset = on in development/test,
