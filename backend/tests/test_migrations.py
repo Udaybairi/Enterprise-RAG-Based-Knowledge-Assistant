@@ -17,8 +17,10 @@ from app.database import migrate
 from app.database.models import User
 from app.database.session import Base, create_schema
 
-PG_URL = os.environ.get("TEST_DATABASE_URL", "")
-BACKENDS = ["sqlite"] + (["postgresql"] if PG_URL.startswith("postgres") else [])
+# conftest copies TEST_DATABASE_URL into DATABASE_URL; the settings normalise postgres:// (Neon/Vercel
+# style) to postgresql+psycopg://, which SQLAlchemy needs.
+PG_URL = get_settings().effective_database_url if os.environ.get("TEST_DATABASE_URL", "").startswith("postgres") else ""
+BACKENDS = ["sqlite"] + (["postgresql"] if PG_URL else [])
 
 
 @pytest.fixture(params=BACKENDS)
