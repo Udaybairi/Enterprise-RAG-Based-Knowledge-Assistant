@@ -148,8 +148,10 @@ rag_vectors: (namespace, id) PK, embedding vector(dim), metadata JSONB   (only w
   previews). The chunk id is shared by both, which makes deletion and incremental updates consistent.
 * `embedding_cache` is keyed by `(sha256(text), model@dimension)`, so changing the embedding model never mixes
   vectors from different models.
-* Tables are created with SQLAlchemy `create_all` on startup. For schema evolution in production, introduce
-  Alembic migrations generated from `app/database/models.py`.
+* The schema is managed with Alembic migrations in `app/database/migrations/` (baseline `0001`), applied on
+  startup under a PostgreSQL advisory lock (`AUTO_MIGRATE=true`) or as a release step with
+  `python -m app.manage migrate`. `chunks.search_tsv` (generated `tsvector`, PostgreSQL only) is created by the
+  baseline migration but kept out of the ORM model. The pgvector table is owned by the vector store.
 
 ## 4. Vector store abstraction
 

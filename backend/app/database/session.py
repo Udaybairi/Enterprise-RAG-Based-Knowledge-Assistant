@@ -23,7 +23,7 @@ _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 _init_lock = threading.Lock()
 _initialized = False
-# Callables run once after tables are created (e.g. bootstrap admin). Registered by app.main.
+# Callables run once after the schema is migrated (e.g. bootstrap admin). Registered by app.main.
 init_hooks: list[Callable[[], None]] = []
 
 
@@ -76,24 +76,25 @@ SCHEMA_LOCK_KEY = 0x52414701
 
 
 def create_schema(engine: Engine) -> None:
-    """Create missing tables, serialised across processes on PostgreSQL."""
-    from app.database import models  # noqa: F401  (register models)
+    """Bring the schema up to date with Alembic, serialised across processes on PostgreSQL.
+
+    With AUTO_MIGRATE=true (the default) pending migrations are applied on startup, which suits
+    serverless platforms without a release step. With AUTO_MIGRATE=false the deployment runs
+    ``python -m app.manage migrate`` itself, and startup only checks that the schema is current.
+    """
+    from app.database import migrate
 
     with engine.begin() as conn:
         if conn.dialect.name == "postgresql":
             conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SCHEMA_LOCK_KEY})
-        Base.metadata.create_all(bind=conn)
-        if conn.dialect.name == "postgresql":
-            # Full-text search for hybrid retrieval (app/retrieval/pg_hybrid.py). Idempotent DDL until
-            # Alembic migrations are introduced.
-            conn.execute(text(
-                "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS "
-                "(to_tsvector('english', coalesce(section, '') || ' ' || text)) STORED"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chunks_search_tsv ON chunks USING GIN (search_tsv)"))
+        if get_settings().auto_migrate:
+            migrate.upgrade(conn)
+        else:
+            migrate.ensure_current(conn)
 
 
 def init_db() -> None:
-    """Create tables and run init hooks exactly once per process.
+    """Migrate the schema and run init hooks exactly once per process.
 
     Called lazily from ``get_engine`` so it also works on platforms that do not
     deliver ASGI lifespan events (some serverless runtimes).
