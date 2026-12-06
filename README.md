@@ -61,6 +61,9 @@ which wrote most of the code. That's why the commits list Claude as the author. 
   from measured scores, 120 backend tests and 13 browser tests in CI.
 - **Tested the deployed app** myself, reported the bugs I found, and deployed it to Vercel with Neon Postgres.
 
+The rules I follow when working with AI coding tools (planning, review, testing, security and definition of
+done) are written up in [docs/AI_CODE_QUALITY_GUIDELINES.md](docs/AI_CODE_QUALITY_GUIDELINES.md).
+
 What's next, so that more of the work is mine: a larger public-dataset evaluation, a cross-encoder reranker
 measured before and after, Alembic migrations, a job queue for document processing, and tracing.
 
