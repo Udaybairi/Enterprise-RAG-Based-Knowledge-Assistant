@@ -58,14 +58,15 @@ which wrote most of the code. That's why the commits list Claude as the author. 
 - **Had the project reviewed** by outside engineering audits and decided which findings to fix, plan or
   dispute ([docs/AUDIT_RESPONSE.md](docs/AUDIT_RESPONSE.md)).
 - **Required evidence for every claim:** the evaluation against the real Gemini API, threshold calibration
-  from measured scores, 120 backend tests and 13 browser tests in CI.
+  from measured scores, 127 backend tests and 13 browser tests in CI.
 - **Tested the deployed app** myself, reported the bugs I found, and deployed it to Vercel with Neon Postgres.
 
 The rules I follow when working with AI coding tools (planning, review, testing, security and definition of
 done) are written up in [docs/AI_CODE_QUALITY_GUIDELINES.md](docs/AI_CODE_QUALITY_GUIDELINES.md).
 
 What's next, so that more of the work is mine: a larger public-dataset evaluation, a cross-encoder reranker
-measured before and after, Alembic migrations, a job queue for document processing, and tracing.
+measured before and after, a job queue for document processing, and tracing. Alembic migrations
+are done (see [Deployment notes](#deployment-notes)).
 
 ## Screenshots
 
@@ -243,15 +244,15 @@ important ones:
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `150` | In characters |
 | `RETRIEVAL_STRATEGY` | `hybrid` | `semantic`, `hybrid`, `mmr`, `keyword` |
 | `RETRIEVAL_TOP_K` | `6` | Chunks passed to the model |
-| `SIMILARITY_THRESHOLD` | `0.45` | Minimum cosine similarity. Tune it on the Evaluation page. |
+| `SIMILARITY_THRESHOLD` | `0.58` | Minimum cosine similarity, calibrated for `gemini-embedding-001` at 768 dimensions. Re-calibrate on the Evaluation page after changing the embedding model. |
 | `RERANKER` | `lexical` | `none`, `lexical`, `llm` |
 | `DATABASE_URL` | SQLite file | PostgreSQL recommended in production |
+| `AUTO_MIGRATE` | `true` | Apply database migrations on startup; `false` = run `python -m app.manage migrate` yourself |
 | `AUDIT_LOG_RETENTION_DAYS` / `CONVERSATION_RETENTION_DAYS` | `365` / `180` | Daily retention job (0 = keep forever) |
 | `CRON_SECRET` | (none) | Authenticates the daily Vercel cron that runs retention |
 
-**Model availability.** Google renames and retires Gemini models regularly. I could not check Google's live
-model list while building this (the docs site was not reachable from the build environment), so the defaults
-use the `-latest` aliases where Google offers them. On startup the backend calls the Gemini `models.list` API,
+**Model availability.** Google renames and retires Gemini models regularly, so the defaults use the
+`-latest` aliases where Google offers them. On startup the backend calls the Gemini `models.list` API,
 checks that each configured model exists and supports the required action, and logs the result. The result is
 also shown under *Settings → AI models*, which has a **Verify models** button. If a model is missing, change the
 corresponding `GEMINI_*` variable. Changing the embedding model or dimension needs a re-process of existing
@@ -321,8 +322,8 @@ cd backend && VERCEL=1 FILE_STORAGE=database TEST_VECTOR_STORE=pgvector TEST_DAT
 cd frontend && npm run lint && npm run typecheck && npm run build
 ```
 
-The 120 backend tests run offline with the deterministic provider (114 without PostgreSQL; 6 more
-exercise pgvector + full-text search and need a pgvector database). 13 Playwright browser tests run
+The 127 backend tests run offline with the deterministic provider (120 on SQLite alone; one more needs
+PostgreSQL, and 6 exercise pgvector + full-text search and need a pgvector database). 13 Playwright browser tests run
 against the real stack (`cd frontend && npm run build && npm run test:e2e`). The backend tests cover:
 
 - loaders for every format, preprocessing, and all four chunkers
@@ -331,6 +332,8 @@ against the real stack (`cd frontend && npm run build && npm run test:e2e`). The
 - the full HTTP API: auth, RBAC, **cross-user isolation**, ingestion, search with every strategy, streaming chat,
   follow-ups, regeneration, refusals, re-processing without stale vectors, deletion cleanup, audit logs
 - the evaluation harness
+- database migrations: a fresh database matches the models exactly, a database created before migrations is
+  adopted without data loss, downgrade/upgrade round-trips, and concurrent cold starts migrate only once
 
 CI (`.github/workflows/ci.yml`) runs the suite on SQLite + Chroma, SQLite + FAISS, PostgreSQL, and the Vercel
 configuration (slim install + pgvector + files in Postgres), and builds the frontend.
@@ -351,8 +354,16 @@ configuration (slim install + pgvector + files in Postgres), and builds the fron
   - move ingestion to a task queue (Celery/RQ/Cloud Tasks calling `process_document`)
   - back rate limiting with Redis
   - run Chroma in client/server mode, or implement the `VectorStore` interface for a managed vector database
-- Schema changes: tables are created automatically. Add Alembic migrations before changing models in
-  production.
+- **Database migrations** use Alembic (`backend/app/database/migrations/`). By default the API applies
+  pending migrations on startup under a PostgreSQL advisory lock, so several instances starting at once
+  (serverless cold starts) don't race. To run them as a release step instead, set `AUTO_MIGRATE=false` and
+  run `python -m app.manage migrate`; the API then refuses to start on an outdated schema.
+  `python -m app.manage db-status` shows the current revision. A database created before migrations existed
+  is adopted on the first upgrade without data loss. The pgvector table is managed by the vector store, not by
+  migrations, because its dimension follows `EMBEDDING_DIMENSION`.
+- **Changing a model:** edit `app/database/models.py`, then from `backend/` run
+  `alembic revision --autogenerate -m "describe the change"`, review the generated file, and commit it. The
+  test suite fails if the models and the migrations disagree.
 
 ## Project structure
 
@@ -392,3 +403,13 @@ frontend/
   browser's PDF viewer, which does not support programmatic highlighting.
 - `langchain-community` is being sunset upstream. Its loaders are pinned here, and every LangChain loader used
   has a native fallback or replacement in `ingestion/loaders.py`.
+
+## Roadmap
+
+- Larger evaluation on a public dataset (300+ chunks, 150+ questions), reporting recall@5 and faithfulness
+- A cross-encoder reranker (e.g. `bge-reranker-base` or Cohere Rerank) behind the existing interface,
+  measured before and after
+- A job queue (Redis + RQ or Celery) so document processing leaves the web request
+- Tracing with Langfuse: retrieval steps, latency and token cost per question
+- Login tokens in secure HTTP-only cookies instead of `localStorage`
+- A Docker deployment on AWS or GCP alongside Vercel

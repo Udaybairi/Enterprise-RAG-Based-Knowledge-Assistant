@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     # ---- storage -----------------------------------------------------------
     # When unset, a SQLite file inside DATA_DIR is used (fine for development / single node).
     database_url: str | None = None
+    # Apply pending Alembic migrations on startup (under a PostgreSQL advisory lock). Set to false when
+    # the deployment runs `python -m app.manage migrate` as a release step; startup then only verifies
+    # that the schema is current.
+    auto_migrate: bool = True
     data_dir: Path = BACKEND_DIR / "data"
     # Where original uploaded files live: "local" (DATA_DIR/uploads) or "database" (Postgres BYTEA;
     # required on serverless platforms that have no persistent disk).
